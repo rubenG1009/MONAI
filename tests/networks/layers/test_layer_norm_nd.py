@@ -56,6 +56,24 @@ class TestLayerNormNd(unittest.TestCase):
         self.assertIsNotNone(norm.weight.grad)
         self.assertIsNotNone(norm.bias.grad)
 
+    @parameterized.expand(
+        [
+            # squared deviations of 256 overflow float16 (max ~65504): the statistics become inf and the output 0
+            ["overflow", torch.tensor([[[256.0], [-256.0]], [[300.0], [-300.0]]])],
+            # squared deviations of ~1e-3 fall into float16 subnormals and lose most of their precision
+            ["underflow", torch.tensor([[[1e-3], [-1e-3]], [[2e-3], [-2e-3]]])],
+        ]
+    )
+    def test_float16_matches_layer_norm(self, _, x):
+        """In float16, the result must match `nn.LayerNorm`, which accumulates its statistics in float32."""
+        x = x.half()
+        norm_nd = LayerNormNd(2, spatial_dims=1).half()
+        norm_ref = nn.LayerNorm(2, eps=1e-6).half()
+        expected = norm_ref(x.movedim(1, -1)).movedim(-1, 1)
+        result = norm_nd(x)
+        self.assertEqual(result.dtype, torch.float16)
+        torch.testing.assert_close(result, expected, rtol=1e-3, atol=1e-3)
+
     @parameterized.expand([[0, 2], [-1, 2], [6, -1]])
     def test_ill_arg(self, num_channels, spatial_dims):
         with self.assertRaises(ValueError):

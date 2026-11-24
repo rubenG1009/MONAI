@@ -47,6 +47,11 @@ class LayerNormNd(nn.Module):
         self.param_shape = [1, num_channels] + [1] * spatial_dims
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # like `nn.LayerNorm`, compute the statistics in float32 for reduced-precision inputs: in float16 the
+        # squared deviations overflow from a deviation of 256 and lose precision below about 1e-2.
+        dtype = x.dtype
+        if dtype == torch.float16 or dtype == torch.bfloat16:
+            x = x.float()
         mean = x.mean(dim=1, keepdim=True)
         xmean = x - mean
         var = xmean.pow(2).mean(dim=1, keepdim=True)
@@ -54,5 +59,5 @@ class LayerNormNd(nn.Module):
         # safe; `xmean` must stay untouched since its pre-division value is what `pow(2)`'s backward
         # needs, so the final division is deliberately out-of-place.
         denom = var.add_(self.eps).sqrt_()
-        x = xmean / denom
+        x = (xmean / denom).to(dtype)
         return self.weight.view(self.param_shape).mul(x).add_(self.bias.view(self.param_shape))
